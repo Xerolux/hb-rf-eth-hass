@@ -2,6 +2,14 @@
 
 [English guide](docs/guide.md) · [Deutsche Anleitung](docs/guide.de.md)
 
+<!-- The install badges are for readers on GitHub. The Marketplace shows this
+     README below its own install button and leaves out everything between the
+     ha-marketplace markers (Home Assistant 2026.12+). -->
+<!-- ha-marketplace:exclude-start -->
+[![Open your Home Assistant instance and open this repository in the Marketplace.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=Xerolux&repository=hb-rf-eth-hass&category=integration)
+[![Open your Home Assistant instance and start setting up HB-RF-ETH.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=hb_rf_eth)
+<!-- ha-marketplace:exclude-end -->
+
 Custom integration for the [HB-RF-ETH-ng](https://github.com/Xerolux/HB-RF-ETH-ng)
 HomeMatic/HmIP Ethernet gateway. Adds the gateway as a device with
 connectivity, load, firmware and update entities — including one-click update
@@ -13,6 +21,10 @@ Works standalone or alongside the firmware's native MQTT/HA auto-discovery
 (see the [WIKI MQTT-API-Referenz](https://github.com/Xerolux/HB-RF-ETH-ng/blob/main/docs/WIKI.md)):
 MQTT gives you the live control surface, this integration adds config flow,
 reauth, diagnostics and the file-based services.
+
+## Requirements
+
+Home Assistant **2026.12.0 or later** and gateway firmware **2.4.0 or later**.
 
 ## Entities
 
@@ -26,8 +38,9 @@ reauth, diagnostics and the file-based services.
 | update | Firmware (install + progress) | `/api/update/status` + `POST /api/update/install` |
 | update | WebUI (install + progress) | `/api/update/status` + `POST /api/update/install` |
 
-Firmware **2.4.0 or newer** is required (update status with
-`runningFirmware`/`runningWebui` and the install endpoint).
+The device page carries the gateway's serial number, hardware revision and
+firmware version. A gateway that cannot be reached is logged once at info
+level and again when it is back; its entities show as unavailable meanwhile.
 
 ## Services
 
@@ -84,14 +97,13 @@ reauth, diagnostics). Device load stays modest: MQTT publishes its
 status once per minute, the REST coordinator sends sysinfo and update-status GETs per
 poll interval when REST entities are enabled.
 
+<!-- ha-marketplace:exclude-start -->
 ## Installation
-
-Requires Home Assistant **2026.10.0 or later** and gateway firmware **2.4.0 or later**.
 
 The integration source lives in `custom_components/hb_rf_eth`.
 The published `hb_rf_eth.zip` contains the files for that directory.
 
-**Home Assistant Marketplace (if available):** Open **Settings > Marketplace** and use
+**Home Assistant Marketplace:** Open **Settings > Marketplace** and use
 **Custom repositories > Add via link** with
 `https://github.com/Xerolux/hb-rf-eth-hass`. Open the integration's listing to
 select and install a version. If your Marketplace does not offer prereleases,
@@ -114,19 +126,32 @@ improvements, fixes and links to the full GitHub comparison. Add a curated
 
 ## Development
 
+The suite runs on Home Assistant's own test harness
+[`pytest-homeassistant`](https://github.com/home-assistant/core/tree/dev/packages/pytest-homeassistant),
+which depends on exactly one Home Assistant release — the version pinned in
+`requirements-dev.txt` is the Home Assistant version the tests run against.
+It needs Linux, macOS or WSL: the harness imports `fcntl`, which Windows
+does not provide.
+
 ```bash
-uv venv --python 3.14 .venv
+uv venv --python 3.14.2 .venv
 uv pip install --python .venv/bin/python -r requirements-dev.txt
 .venv/bin/python -m pytest -q tests
 .venv/bin/ruff check custom_components tests
 ```
+<!-- ha-marketplace:exclude-end -->
 
 ## Status
 
-**Stable release.** Version 0.3.1 reports unknown firmware and WebUI versions
-until a successful update check. Skipped and failed checks expose their reason
-as an update-entity attribute. Use the firmware MQTT discovery together with
-**Services only** to avoid duplicate entities and periodic REST polling.
+**Stable release.** Version 0.4.0 is built for Home Assistant 2026.12: the
+integration is listed in the Marketplace under *Hubs & protocols › Smart
+home hubs* and *DIY & makers › Boards & hardware interfaces*, an offline
+gateway is reported at info level instead of error level, and the device page
+shows the gateway's serial number. Update entities report unknown firmware and WebUI
+versions until a successful update check; skipped and failed checks expose
+their reason as an update-entity attribute. Use the firmware MQTT discovery
+together with **Services only** to avoid duplicate entities and periodic
+REST polling.
 
 ## Support the project
 

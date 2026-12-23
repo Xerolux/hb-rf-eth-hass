@@ -6,6 +6,7 @@ to carry ``Authorization: Token <token>`` (not Bearer). Tokens survive reboots.
 
 from __future__ import annotations
 
+from http import HTTPStatus
 from ipaddress import IPv6Address
 from typing import Any
 
@@ -30,7 +31,16 @@ class HbRfEthAuthError(HbRfEthApiError):
 
 
 class HbRfEthConnectionError(HbRfEthApiError):
-    """Network-level failure."""
+    """Network-level failure: the gateway does not answer at all."""
+
+
+def _http_status_error(status: int) -> HbRfEthApiError:
+    """An error status from a gateway that answered, so it is reachable."""
+    try:
+        reason = HTTPStatus(status).phrase
+    except ValueError:
+        reason = "error"
+    return HbRfEthApiError(f"gateway returned HTTP {status} {reason}")
 
 
 class HbRfEthClient:
@@ -83,6 +93,8 @@ class HbRfEthClient:
                     raise HbRfEthAuthError("invalid credentials")
                 resp.raise_for_status()
                 data = await self._json_object(resp)
+        except aiohttp.ClientResponseError as err:
+            raise _http_status_error(err.status) from err
         except (aiohttp.ClientError, TimeoutError) as err:
             raise HbRfEthConnectionError(str(err)) from err
         token = data.get("token")
@@ -127,6 +139,8 @@ class HbRfEthClient:
                     if not json_response:
                         return await resp.text()
                     return await self._json_object(resp)
+        except aiohttp.ClientResponseError as err:
+            raise _http_status_error(err.status) from err
         except (aiohttp.ClientError, TimeoutError) as err:
             raise HbRfEthConnectionError(str(err)) from err
 

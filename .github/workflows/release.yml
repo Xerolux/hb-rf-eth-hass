@@ -15,19 +15,25 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - name: Version consistency (tag == manifest)
+      - name: Version consistency (tag == manifest == pyproject)
         run: |
           python - <<'PY'
           import json
           import os
+          import tomllib
           from pathlib import Path
 
           manifest = json.loads(
               Path("custom_components/hb_rf_eth/manifest.json").read_text()
           )
           version = manifest["version"]
+          pyproject = tomllib.loads(Path("pyproject.toml").read_text())
+          assert pyproject["project"]["version"] == version, (
+              f"pyproject.toml has {pyproject['project']['version']}, "
+              f"manifest has {version}"
+          )
           tag = os.environ.get("GITHUB_REF_NAME", "")
           if tag.startswith("v"):
               assert tag == f"v{version}", (

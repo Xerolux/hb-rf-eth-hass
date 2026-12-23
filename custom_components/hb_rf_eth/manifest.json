@@ -1,8 +1,10 @@
 {
   "domain": "hb_rf_eth",
   "name": "HB-RF-ETH",
+  "categories": ["hubs_protocols.smart_home_hubs", "diy_makers.boards_hardware"],
   "codeowners": ["@Xerolux"],
   "config_flow": true,
+  "connectivity": ["network"],
   "dependencies": [],
   "documentation": "https://github.com/Xerolux/hb-rf-eth-hass",
   "integration_type": "hub",
@@ -10,6 +12,6 @@
   "issue_tracker": "https://github.com/Xerolux/hb-rf-eth-hass/issues",
   "loggers": ["hb_rf_eth"],
   "requirements": [],
-  "version": "0.3.1",
+  "version": "0.4.0",
   "zeroconf": ["_hb-rf-eth._tcp.local."]
 }

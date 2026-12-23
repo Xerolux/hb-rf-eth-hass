@@ -20,7 +20,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+      # The action has no release tags; master is the maintained line.
       - name: Run hassfest validation
         uses: home-assistant/actions/hassfest@master
 
@@ -29,7 +30,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+      # Checks what the Marketplace catalog needs, including the manifest's
+      # categories and connectivity.
       - name: Run HACS validation
         uses: hacs/action@main
         with:

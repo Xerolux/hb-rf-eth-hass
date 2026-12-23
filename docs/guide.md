@@ -4,10 +4,12 @@
 
 ## Install and connect
 
-Use Home Assistant 2026.10.0 or newer and gateway firmware 2.4.0 or newer.
-Install **HB-RF-ETH** through HACS as an Integration custom repository, or
-extract the release ZIP so that `manifest.json` is in
-`<config>/custom_components/hb_rf_eth/`. Restart Home Assistant.
+Use Home Assistant 2026.12.0 or newer and gateway firmware 2.4.0 or newer.
+Install **HB-RF-ETH** from the Home Assistant Marketplace (it is listed under
+*Hubs & protocols › Smart home hubs*), add `Xerolux/hb-rf-eth-hass` there or
+in HACS as an Integration custom repository, or extract the release ZIP so
+that `manifest.json` is in `<config>/custom_components/hb_rf_eth/`. Restart
+Home Assistant when a repair asks you to.
 
 Open **Settings → Devices & services** and confirm the discovered gateway.
 If it is absent, choose **Add integration → HB-RF-ETH** and enter the gateway's
@@ -57,3 +59,8 @@ the address, the integration retains the existing entity IDs.
   entity's `update_check_status` and `update_check_reason` attributes if the
   check was skipped or failed. Install firmware or WebUI updates from their
   respective update entities.
+- **Gateway offline:** A gateway that cannot be reached is logged once at
+  info level (`… is unavailable`) and once when it is back (`… recovered`);
+  its entities show as unavailable meanwhile. Check the address under
+  **Reconfigure**. An error in the log means the gateway answered, but with
+  an HTTP error or with unusable data.

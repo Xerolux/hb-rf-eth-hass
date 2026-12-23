@@ -19,6 +19,9 @@ mypy_errors.txt
 # Home Assistant test instance config (local experiments)
 test_ha/
 
+# Configuration folder pytest-homeassistant creates for its hass fixture
+tests/testing_config/
+
 # Editors / OS
 .idea/
 .vscode/

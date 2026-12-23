@@ -50,10 +50,8 @@ UPDATE_STATUS_RESPONSE = {
 BACKUP_RESPONSE = {"serial": SERIAL, "settings": {"hostname": "hb-rf-eth-test"}}
 
 
-@pytest.fixture(autouse=True)
-def auto_enable_custom_integrations(enable_custom_integrations):
-    """Allow loading custom_components/hb_rf_eth from the repo checkout."""
-    yield
+# The hass fixture of pytest-homeassistant loads custom integrations by
+# default, so custom_components/hb_rf_eth is found without an extra fixture.
 
 
 def mock_device_api(aioclient_mock) -> None:
@@ -83,7 +81,7 @@ def mock_update_status(aioclient_mock, **install) -> None:
 def config_entry(hass, aioclient_mock):
     """A configured gateway with a healthy API mock."""
     from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME
-    from pytest_homeassistant_custom_component.common import MockConfigEntry
+    from pytest_homeassistant.common import MockConfigEntry
 
     mock_device_api(aioclient_mock)
     entry = MockConfigEntry(

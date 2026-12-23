@@ -9,13 +9,20 @@ from typing import Any
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import (
     CoordinatorEntity,
     DataUpdateCoordinator,
     UpdateFailed,
+    UpdateFailedUnreachable,
 )
 
-from .api import HbRfEthApiError, HbRfEthAuthError, HbRfEthClient
+from .api import (
+    HbRfEthApiError,
+    HbRfEthAuthError,
+    HbRfEthClient,
+    HbRfEthConnectionError,
+)
 from .const import DEFAULT_POLL_INTERVAL_SECONDS, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
@@ -51,6 +58,14 @@ class HbRfEthCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # Credentials were valid at setup but the device rejects them
             # now (password changed): hand over to the reauth flow.
             raise ConfigEntryAuthFailed(str(err)) from err
+        except HbRfEthConnectionError as err:
+            # The gateway does not answer at all (offline, wrong address).
+            # Reported once at info level: an offline period is not an error.
+            raise UpdateFailedUnreachable(
+                translation_domain=DOMAIN,
+                translation_key="update_unreachable",
+                translation_placeholders={"error": str(err)},
+            ) from err
         except HbRfEthApiError as err:
             raise UpdateFailed(str(err)) from err
         update_status: dict[str, Any] = {}
@@ -66,18 +81,22 @@ class HbRfEthEntity(CoordinatorEntity[HbRfEthCoordinator]):
 
     def __init__(self, coordinator: HbRfEthCoordinator) -> None:
         super().__init__(coordinator)
-
-    @property
-    def device_info(self) -> dict[str, Any]:
-        info = self.coordinator.data.get("sysinfo", {})
-        return {
-            "identifiers": {(DOMAIN, self.coordinator.original_host)},
-            "name": info.get("hostname", self.coordinator.host),
-            "manufacturer": "Xerolux",
-            "model": "HB-RF-ETH-ng",
+        # The first refresh ran before any platform is set up, so the
+        # gateway's own details are already known here.
+        info = (coordinator.data or {}).get("sysinfo") or {}
+        reported = {
+            "name": info.get("hostname") or coordinator.host,
             "sw_version": info.get("currentVersion"),
             "hw_version": info.get("boardRevision"),
+            "serial_number": info.get("serial"),
         }
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, coordinator.original_host)},
+            manufacturer="Xerolux",
+            model="HB-RF-ETH-ng",
+            # Unset DeviceInfo fields leave the registry entry untouched.
+            **{key: value for key, value in reported.items() if value},
+        )
 
 
 def services_only(entry) -> bool:

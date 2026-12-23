@@ -83,6 +83,31 @@ async def test_invalid_sysinfo_is_rejected(client, aioclient_mock):
     await client.close()
 
 
+async def test_http_error_status_is_not_a_connection_error(client, aioclient_mock):
+    """A gateway that answers with an HTTP error is reachable, not offline."""
+    aioclient_mock.post(f"{HOST_URL}/login.json", json=LOGIN_RESPONSE)
+    aioclient_mock.get(f"{HOST_URL}/sysinfo.json", status=503)
+
+    with pytest.raises(HbRfEthApiError) as info:
+        await client.async_sysinfo()
+
+    assert not isinstance(info.value, HbRfEthConnectionError), "HTTP error read as offline"
+    assert "HTTP 503" in str(info.value)
+    await client.close()
+
+
+async def test_login_http_error_status_is_not_a_connection_error(client, aioclient_mock):
+    aioclient_mock.post(f"{HOST_URL}/login.json", status=500)
+
+    with pytest.raises(HbRfEthApiError) as info:
+        await client.async_login()
+
+    assert not isinstance(info.value, HbRfEthConnectionError), "HTTP error read as offline"
+    assert not isinstance(info.value, HbRfEthAuthError)
+    assert "HTTP 500" in str(info.value)
+    await client.close()
+
+
 async def test_backup_returns_document(client, aioclient_mock):
     aioclient_mock.post(f"{HOST_URL}/login.json", json=LOGIN_RESPONSE)
     aioclient_mock.get(f"{HOST_URL}/api/backup", json=BACKUP_RESPONSE)

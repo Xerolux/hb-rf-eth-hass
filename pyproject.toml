@@ -4,10 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hb-rf-eth-hass"
-version = "0.3.1"
+version = "0.4.0"
 description = "Home Assistant integration for the HB-RF-ETH-ng HomeMatic/HmIP Ethernet gateway"
 readme = "README.md"
-requires-python = ">=3.12"
+# Home Assistant 2026.12 runs on Python 3.14.2+, and so does its test harness.
+requires-python = ">=3.14.2"
 license = { text = "MIT" }
 
 [tool.ruff]
@@ -18,6 +19,13 @@ target-version = "py314"
 select = ["E", "F", "W", "I", "UP", "C4", "SIM"]
 extend-select = ["T20"]
 
+# pytest-homeassistant loads its fixtures by itself; see
+# https://contributors.home-assistant.io/marketplace/guides/testing/
 [tool.pytest.ini_options]
-testpaths = ["tests"]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+# Let Home Assistant install its httpx alias before respx is imported.
+addopts = "-p no:respx"
+# Makes custom_components in the repository root importable.
+pythonpath = ["."]
+testpaths = ["tests"]

@@ -16,20 +16,22 @@ permissions:
 
 jobs:
   lint-and-test:
-    name: Ruff + pytest (Python 3.14)
+    name: Ruff + pytest (Home Assistant 2026.12, Python 3.14)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Python 3.14
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.14"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
 
-      # requirements-dev.txt pins pytest-homeassistant-custom-component,
-      # which pins the matching Home Assistant version. The unit suite runs
-      # against exactly that combination.
+      # requirements-dev.txt pins pytest-homeassistant, which depends on
+      # exactly that Home Assistant version. The unit suite runs against
+      # exactly that combination.
       - name: Install test toolchain
         run: |
           python -m pip install --upgrade pip
@@ -37,24 +39,51 @@ jobs:
           pip check
 
       - name: Ruff
-        run: |
-          pip install "ruff>=0.17.2"
-          ruff check custom_components tests
+        run: ruff check custom_components tests
 
-      - name: Manifest sanity
+      - name: Toolchain, manifest and version consistency
         run: |
           python - <<'PY'
+          import importlib.metadata as metadata
           import json
+          import re
+          import tomllib
           from pathlib import Path
 
-          manifest = json.loads(
-              Path("custom_components/hb_rf_eth/manifest.json").read_text()
-          )
+          root = Path("custom_components/hb_rf_eth")
+          manifest = json.loads((root / "manifest.json").read_text())
+          hacs = json.loads(Path("hacs.json").read_text())
+          pyproject = tomllib.loads(Path("pyproject.toml").read_text())
+          requirements = Path("requirements-dev.txt").read_text()
+
+          # The Home Assistant lane: the harness pin is the single source.
+          pin = re.search(r"^pytest-homeassistant==(\S+)$", requirements, re.MULTILINE)
+          assert pin, "pytest-homeassistant must be pinned to an exact version"
+          lane = pin.group(1)
+          installed = metadata.version("homeassistant")
+          assert installed == lane, f"homeassistant {installed} is not the {lane} lane"
+          harness = metadata.version("pytest-homeassistant")
+          assert harness == lane, f"pytest-homeassistant {harness} is not the {lane} lane"
+
+          # The floor declared for the Marketplace must be covered by the lane.
+          floor = tuple(int(part) for part in hacs["homeassistant"].split(".")[:2])
+          tested = tuple(int(part) for part in lane.split(".")[:2])
+          assert floor <= tested, f"hacs.json {hacs['homeassistant']} is newer than the {lane} lane"
+
           assert manifest["domain"] == "hb_rf_eth"
           assert manifest["config_flow"] is True
-          assert manifest["version"], "custom integrations need a version"
           assert manifest["iot_class"], "iot_class is required"
-          print("manifest ok:", manifest["version"])
+          assert manifest["version"], "custom integrations need a version"
+          # Marketplace catalog metadata.
+          assert 1 <= len(manifest.get("categories", [])) <= 3, "one to three categories"
+          assert manifest.get("connectivity"), "connectivity is missing"
+
+          version = manifest["version"]
+          assert pyproject["project"]["version"] == version, "pyproject.toml version differs"
+          notes = Path(f"docs/release-notes/{version}.md")
+          assert notes.is_file(), f"missing release notes: {notes}"
+
+          print(f"Home Assistant {installed}, floor {hacs['homeassistant']}, integration {version}")
           PY
 
       - name: Pytest

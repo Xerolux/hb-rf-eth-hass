@@ -4,11 +4,13 @@
 
 ## Installieren und verbinden
 
-Voraussetzungen sind Home Assistant ab 2026.10.0 und Gateway-Firmware ab
-2.4.0. Installiere **HB-RF-ETH** in HACS als benutzerdefiniertes Repository
-der Kategorie **Integration**. Bei manueller Installation entpacke das
-Release-ZIP so, dass `manifest.json` direkt in
-`<config>/custom_components/hb_rf_eth/` liegt. Starte Home Assistant neu.
+Voraussetzungen sind Home Assistant ab 2026.12.0 und Gateway-Firmware ab
+2.4.0. Installiere **HB-RF-ETH** aus dem Home-Assistant-Marketplace (zu
+finden unter *Hubs & Protokolle › Smart-Home-Hubs*), füge
+`Xerolux/hb-rf-eth-hass` dort oder in HACS als benutzerdefiniertes Repository
+der Kategorie **Integration** hinzu, oder entpacke das Release-ZIP so, dass
+`manifest.json` direkt in `<config>/custom_components/hb_rf_eth/` liegt.
+Starte Home Assistant neu, wenn eine Reparatur dazu auffordert.
 
 Öffne **Einstellungen → Geräte & Dienste** und bestätige das gefundene
 Gateway. Falls es dort nicht erscheint, wähle **Integration hinzufügen →
@@ -60,3 +62,9 @@ Adresswechsel behält die Integration die bestehenden Entitäts-IDs bei.
   die Suche übersprungen wurde oder fehlgeschlagen ist, prüfe die Attribute
   `update_check_status` und `update_check_reason`. Firmware und WebUI
   aktualisierst du über ihre jeweilige Update-Entität.
+- **Gateway offline:** Ein nicht erreichbares Gateway wird einmal auf
+  Info-Ebene geloggt (`… is unavailable`) und einmal, wenn es wieder
+  erreichbar ist (`… recovered`); seine Entitäten sind währenddessen nicht
+  verfügbar. Prüfe die Adresse unter **Neu konfigurieren**. Ein Fehler im
+  Log bedeutet: Das Gateway antwortet, aber mit einem HTTP-Fehler oder nicht
+  mit verwertbaren Daten.

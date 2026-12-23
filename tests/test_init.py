@@ -22,6 +22,16 @@ from .conftest import (
 pytestmark = pytest.mark.usefixtures("config_entry")
 
 
+@pytest.fixture
+def hass_config_dir(hass_tmp_config_dir: str) -> str:
+    """The backup, restore and log actions write into the configuration folder.
+
+    Each test gets its own temporary copy, so no backup or log file is left
+    behind in the shared tests/testing_config of the checkout.
+    """
+    return hass_tmp_config_dir
+
+
 async def test_setup_creates_entities(hass, config_entry):
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
@@ -37,6 +47,21 @@ async def test_setup_creates_entities(hass, config_entry):
         assert registry.async_get_entity_id(platform, DOMAIN, unique_id)
     assert registry.async_get_entity_id("binary_sensor", DOMAIN, f"{HOST}-ethernet_connected")
     assert registry.async_get_entity_id("sensor", DOMAIN, f"{HOST}-cpuUsage")
+
+
+async def test_device_carries_gateway_details(hass, config_entry):
+    """The device page shows what the gateway reports about itself."""
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    registry = dr.async_get(hass)
+    device = dr.async_entries_for_config_entry(registry, config_entry.entry_id)[0]
+    assert device.name == "hb-rf-eth-test"
+    assert device.manufacturer == "Xerolux"
+    assert device.model == "HB-RF-ETH-ng"
+    assert device.sw_version == "2.4.0"
+    assert device.hw_version == "REV 1.10 (PUB)"
+    assert device.serial_number == SERIAL
 
 
 async def test_unload(hass, config_entry):
@@ -56,10 +81,8 @@ def _device_id(hass, entry) -> str:
     return devices[0].id
 
 
-async def test_backup_service_writes_file(hass, aioclient_mock, config_entry):
-    assert await hass.config_entries.async_setup(config_entry.entry_id)
-    await hass.async_block_till_done()
-
+async def _backup(hass, aioclient_mock, config_entry) -> Path:
+    """Run the backup action once and return the written file."""
     aioclient_mock.get(f"http://{HOST}/api/backup", json=BACKUP_RESPONSE)
     response = await hass.services.async_call(
         DOMAIN,
@@ -69,13 +92,25 @@ async def test_backup_service_writes_file(hass, aioclient_mock, config_entry):
         return_response=True,
     )
     await hass.async_block_till_done()
+    return Path(hass.config.path("hb_rf_eth_backups")) / response["filename"]
 
-    filename = response["filename"]
-    assert filename.startswith(SERIAL) and filename.endswith(".json")
-    path = Path(hass.config.path("hb_rf_eth_backups")) / filename
+
+async def test_backup_service_writes_file(hass, aioclient_mock, config_entry):
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    path = await _backup(hass, aioclient_mock, config_entry)
+    assert path.name.startswith(SERIAL) and path.name.endswith(".json")
     stored = json.loads(path.read_text(encoding="utf-8"))
     assert stored == BACKUP_RESPONSE
-    # The backup contains credentials: it must not be world/group readable.
+
+
+async def test_backup_file_is_owner_only(hass, aioclient_mock, config_entry):
+    """The backup contains credentials: nobody but the owner may read it."""
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    path = await _backup(hass, aioclient_mock, config_entry)
     assert path.stat().st_mode & 0o077 == 0
 
 
@@ -83,24 +118,17 @@ async def test_restore_service_roundtrip(hass, aioclient_mock, config_entry):
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
 
-    aioclient_mock.get(f"http://{HOST}/api/backup", json=BACKUP_RESPONSE)
-    response = await hass.services.async_call(
-        DOMAIN,
-        "backup",
-        {"device_id": _device_id(hass, config_entry)},
-        blocking=True,
-        return_response=True,
-    )
+    path = await _backup(hass, aioclient_mock, config_entry)
 
     aioclient_mock.post(f"http://{HOST}/api/restore", json={"success": True})
     result = await hass.services.async_call(
         DOMAIN,
         "restore",
-        {"device_id": _device_id(hass, config_entry), "filename": response["filename"]},
+        {"device_id": _device_id(hass, config_entry), "filename": path.name},
         blocking=True,
         return_response=True,
     )
-    assert result == {"filename": response["filename"], "restored": True}
+    assert result == {"filename": path.name, "restored": True}
 
 
 async def test_restore_rejects_path_traversal(hass, config_entry):
@@ -178,7 +206,7 @@ async def test_service_requires_target_with_multiple_gateways(
 ):
     """The target-optional fallback only applies to a single gateway."""
     from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME
-    from pytest_homeassistant_custom_component.common import MockConfigEntry
+    from pytest_homeassistant.common import MockConfigEntry
 
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()

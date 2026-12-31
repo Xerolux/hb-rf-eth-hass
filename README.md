@@ -77,7 +77,7 @@ For remote gateways, see [Tailscale setup](docs/guide.md#connect-a-remote-gatewa
 
 | Option | Description |
 |---|---|
-| Services only | Registers **no entities** — for setups where the gateway already delivers its entities via the firmware's native MQTT/HA auto-discovery. The integration then only provides its services; duplicates are avoided, the device is not polled redundantly. |
+| Services only | Registers **no entities** — for setups where the gateway already delivers its entities via the firmware's native MQTT/HA auto-discovery. No duplicate REST entities or full REST polling. If this integration already has a device entry, it reads `sysinfo.json` every 10 minutes to keep the device metadata current; a fresh services-only entry makes no periodic requests. Home Assistant's polling preference is respected. |
 | Poll interval | REST polling interval, 10–300 s (default 30 s, when REST entities are enabled). |
 
 > **„I see no entities in this integration?"** — That is the intended
@@ -95,7 +95,8 @@ selects, events, update entities — token-gated) **plus this integration
 in services-only mode** (backup/restore, log download, restart,
 reauth, diagnostics). Device load stays modest: MQTT publishes its
 status once per minute, the REST coordinator sends sysinfo and update-status GETs per
-poll interval when REST entities are enabled.
+poll interval when REST entities are enabled. In services-only mode an existing
+REST device receives only a sysinfo GET every 10 minutes, unless polling is disabled.
 
 <!-- ha-marketplace:exclude-start -->
 ## Installation
@@ -143,15 +144,16 @@ uv pip install --python .venv/bin/python -r requirements-dev.txt
 
 ## Status
 
-**Stable release.** Version 0.4.0 is built for Home Assistant 2026.12: the
+**Stable release.** Version 0.4.1 is built for Home Assistant 2026.12: the
 integration is listed in the Marketplace under *Hubs & protocols › Smart
 home hubs* and *DIY & makers › Boards & hardware interfaces*, an offline
 gateway is reported at info level instead of error level, and the device page
 shows the gateway's serial number. Update entities report unknown firmware and WebUI
 versions until a successful update check; skipped and failed checks expose
 their reason as an update-entity attribute. Use the firmware MQTT discovery
-together with **Services only** to avoid duplicate entities and periodic
-REST polling.
+together with **Services only** to avoid duplicate entities and full REST
+polling. Existing REST device metadata is refreshed every 10 minutes without
+checking for updates; a fresh services-only entry has no periodic requests.
 
 ## Support the project
 

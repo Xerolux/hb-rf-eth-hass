@@ -86,6 +86,8 @@ async def async_setup_entry(hass: HomeAssistant, entry) -> bool:
 
     hass.data[DOMAIN][entry.entry_id] = {"client": client, "coordinator": coordinator}
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    if options.get(CONF_SERVICES_ONLY):
+        coordinator.async_start_metadata_refresh()
 
     # Options changes (services-only mode, poll interval) take effect via a
     # full reload; the entity platform then cleans up registry entries it no
@@ -102,5 +104,6 @@ async def async_unload_entry(hass: HomeAssistant, entry) -> bool:
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:
         data = hass.data[DOMAIN].pop(entry.entry_id)
+        await data["coordinator"].async_stop_metadata_refresh()
         await data["client"].close()
     return unload_ok

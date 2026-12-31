@@ -48,7 +48,11 @@ Adresswechsel behält die Integration die bestehenden Entitäts-IDs bei.
 - **Nur Dienste:** Aktiviere diese Option, wenn das Gateway bereits
   Entitäten über MQTT-Discovery bereitstellt. Diese findest du unter der
   MQTT-Integration. Backup, Wiederherstellung, Log-Download, Neustart und
-  Update-Suche bleiben über HB-RF-ETH verfügbar.
+  Update-Suche bleiben über HB-RF-ETH verfügbar. Für einen vorhandenen
+  REST-Geräteeintrag wird alle zehn Minuten ausschließlich sysinfo gelesen,
+  um die Gerätedaten zu aktualisieren, sofern Abfragen in Home Assistant nicht
+  deaktiviert sind. Keine doppelten Entitäten oder vollständigen REST-Abfragen;
+  ein von Anfang an im Dienste-Modus eingerichteter Eintrag wird nicht regelmäßig abgefragt.
 
 ## Aktionen und Fehlersuche
 

@@ -44,7 +44,10 @@ the address, the integration retains the existing entity IDs.
 - **Services only:** Enable this if the gateway already provides entities
   via native MQTT discovery. Find those entities under the MQTT integration.
   HB-RF-ETH still provides backup, restore, log download, restart and update
-  search.
+  search. An existing REST device entry receives a read-only sysinfo request
+  every 10 minutes to refresh its metadata, unless polling is disabled in
+  Home Assistant. No duplicate entities or full REST polling are enabled;
+  a fresh services-only entry has no periodic requests.
 
 ## Actions and troubleshooting
 

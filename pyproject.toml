@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hb-rf-eth-hass"
-version = "0.4.0"
+version = "0.4.1"
 description = "Home Assistant integration for the HB-RF-ETH-ng HomeMatic/HmIP Ethernet gateway"
 readme = "README.md"
 # Home Assistant 2026.12 runs on Python 3.14.2+, and so does its test harness.

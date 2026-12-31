@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+from datetime import timedelta
 from pathlib import Path
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import device_registry as dr
+from homeassistant.util import dt as dt_util
+from pytest_homeassistant.common import async_fire_time_changed_exact
 
+from custom_components.hb_rf_eth.api import HbRfEthConnectionError
 from custom_components.hb_rf_eth.const import CONF_SERVICES_ONLY, DOMAIN
 
 from .conftest import (
@@ -76,11 +82,6 @@ async def test_device_carries_gateway_details(hass, config_entry):
     assert device.serial_number == SERIAL
 
 
-async def _refresh(hass, config_entry) -> None:
-    await hass.data[DOMAIN][config_entry.entry_id]["coordinator"].async_refresh()
-    await hass.async_block_till_done()
-
-
 def _gateway_device(hass, config_entry):
     devices = dr.async_entries_for_config_entry(dr.async_get(hass), config_entry.entry_id)
     assert devices, "gateway device not found"
@@ -95,48 +96,119 @@ async def test_device_shows_new_firmware_version_without_reload(
     await hass.async_block_till_done()
     assert _gateway_device(hass, config_entry).sw_version == "2.4.0"
 
+    coordinator = hass.data[DOMAIN][config_entry.entry_id]["coordinator"]
+    assert coordinator._metadata_unsub is None
     _mock_gateway_firmware(aioclient_mock, "2.4.1")
-    await _refresh(hass, config_entry)
+    async_fire_time_changed_exact(hass, dt_util.utcnow() + timedelta(seconds=31))
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     assert _gateway_device(hass, config_entry).sw_version == "2.4.1"
+
+
+async def _switch_services_only(hass, config_entry):
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    hass.config_entries.async_update_entry(config_entry, options={CONF_SERVICES_ONLY: True})
+    await hass.async_block_till_done()
+    return hass.data[DOMAIN][config_entry.entry_id]["coordinator"]
+
+
+async def _tick_metadata(hass, minutes=10):
+    async_fire_time_changed_exact(hass, dt_util.utcnow() + timedelta(minutes=minutes, seconds=1))
+    await hass.async_block_till_done(wait_background_tasks=True)
 
 
 async def test_services_only_keeps_existing_device_details_current(
     hass, aioclient_mock, config_entry
 ):
-    """Services-only registers no entities, so the poll must keep the device
-    entry current; the entities that normally carry the gateway details are
-    gone and the device would otherwise show the version of the switch-over
-    forever."""
-    assert await hass.config_entries.async_setup(config_entry.entry_id)
-    await hass.async_block_till_done()
-
-    hass.config_entries.async_update_entry(
-        config_entry, options={CONF_SERVICES_ONLY: True}
-    )
-    await hass.async_block_till_done()
+    """The actual 10-minute timer reads sysinfo, not the full REST poll."""
+    coordinator = await _switch_services_only(hass, config_entry)
     from homeassistant.helpers import entity_registry as er
 
     assert er.async_entries_for_config_entry(er.async_get(hass), config_entry.entry_id) == []
     assert _gateway_device(hass, config_entry).sw_version == "2.4.0"
-
+    assert coordinator._unsub_refresh is None
     _mock_gateway_firmware(aioclient_mock, "2.4.1")
-    await _refresh(hass, config_entry)
+    before = len(aioclient_mock.mock_calls)
+    async_fire_time_changed_exact(hass, dt_util.utcnow() + timedelta(minutes=9))
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert len(aioclient_mock.mock_calls) == before
+    assert _gateway_device(hass, config_entry).sw_version == "2.4.0"
 
+    await _tick_metadata(hass)
     assert _gateway_device(hass, config_entry).sw_version == "2.4.1"
+    assert [(call[0], str(call[1])) for call in aioclient_mock.mock_calls[before:]] == [
+        ("GET", f"http://{HOST}/sysinfo.json")
+    ]
+    assert coordinator._unsub_refresh is None
+    with patch.object(dr.async_get(hass), "async_update_device") as update:
+        await _tick_metadata(hass)
+        update.assert_not_called()
 
 
-async def test_services_only_from_scratch_creates_no_device(hass, config_entry):
-    """The device entry is only refreshed, never created: an entry that ran
-    without entities from the start keeps showing nothing but its services."""
+async def test_services_only_from_scratch_creates_no_device(hass, config_entry, aioclient_mock):
+    """No device and no extra polling when there never were REST entities."""
     hass.config_entries.async_update_entry(
         config_entry, options={CONF_SERVICES_ONLY: True}
     )
-
     assert await hass.config_entries.async_setup(config_entry.entry_id)
     await hass.async_block_till_done()
-
     assert dr.async_entries_for_config_entry(dr.async_get(hass), config_entry.entry_id) == []
+    before = len(aioclient_mock.mock_calls)
+    await _tick_metadata(hass)
+    assert len(aioclient_mock.mock_calls) == before
+
+
+async def test_services_only_metadata_respects_disabled_polling(hass, config_entry, aioclient_mock):
+    await _switch_services_only(hass, config_entry)
+    hass.config_entries.async_update_entry(config_entry, pref_disable_polling=True)
+    await hass.async_block_till_done()
+    before = len(aioclient_mock.mock_calls)
+    await _tick_metadata(hass)
+    assert len(aioclient_mock.mock_calls) == before
+
+
+async def test_services_only_metadata_retains_values_after_failure_and_partial_response(
+    hass, config_entry
+):
+    coordinator = await _switch_services_only(hass, config_entry)
+    with patch.object(
+        coordinator.client, "async_sysinfo",
+        AsyncMock(side_effect=[HbRfEthConnectionError("offline"), {"currentVersion": "2.4.8"}]),
+    ):
+        await _tick_metadata(hass)
+        assert _gateway_device(hass, config_entry).sw_version == "2.4.0"
+        await _tick_metadata(hass)
+    device = _gateway_device(hass, config_entry)
+    assert device.sw_version == "2.4.8"
+    assert device.name == "hb-rf-eth-test"
+    assert device.hw_version == "REV 1.10 (PUB)"
+    assert device.serial_number == SERIAL
+
+
+async def test_services_only_metadata_cancels_running_request_on_unload(hass, config_entry):
+    coordinator = await _switch_services_only(hass, config_entry)
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    async def stalled():
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+
+    with patch.object(coordinator.client, "async_sysinfo", side_effect=stalled) as read:
+        async_fire_time_changed_exact(hass, dt_util.utcnow() + timedelta(minutes=10, seconds=1))
+        await asyncio.wait_for(started.wait(), timeout=2)
+        # Another tick must not overlap a live metadata request.
+        async_fire_time_changed_exact(hass, dt_util.utcnow() + timedelta(minutes=10, seconds=1))
+        await hass.async_block_till_done()
+        assert read.call_count == 1
+        assert await hass.config_entries.async_unload(config_entry.entry_id)
+        assert cancelled.is_set()
+        await _tick_metadata(hass)
+        assert read.call_count == 1
 
 
 async def test_unload(hass, config_entry):

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
-from datetime import timedelta
+from collections.abc import Callable
+from datetime import datetime, timedelta
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -11,6 +13,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import device_registry
 from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.update_coordinator import (
     CoordinatorEntity,
     DataUpdateCoordinator,
@@ -27,6 +30,7 @@ from .api import (
 from .const import DEFAULT_POLL_INTERVAL_SECONDS, DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
+_DEVICE_METADATA_INTERVAL = timedelta(minutes=10)
 
 
 class HbRfEthCoordinator(DataUpdateCoordinator[dict[str, Any]]):
@@ -51,6 +55,8 @@ class HbRfEthCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.client = client
         self.host = host
         self.original_host = original_host
+        self._metadata_unsub: Callable[[], None] | None = None
+        self._metadata_task: asyncio.Task[None] | None = None
 
     async def _async_update_data(self) -> dict[str, Any]:
         try:
@@ -99,27 +105,87 @@ class HbRfEthCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
 
     @callback
-    def _async_refresh_device_entry(self, sysinfo: dict[str, Any]) -> None:
-        """Keep an existing device entry in step with the gateway.
-
-        Entities apply the device info once, when they are added. After a
-        firmware update - and in services-only mode, which registers no
-        entities at all - nothing else would refresh the stored version.
-        """
-        registry = device_registry.async_get(self.hass)
-        device = registry.async_get_device(
+    def _async_existing_device(self) -> device_registry.DeviceEntry | None:
+        """Find only this entry's existing REST device, not the MQTT device."""
+        device = device_registry.async_get(self.hass).async_get_device(
             identifiers={(DOMAIN, self.original_host)}
         )
+        if device is not None and self.config_entry.entry_id in device.config_entries:
+            return device
+        return None
+
+    @callback
+    def _async_refresh_device_entry(self, sysinfo: dict[str, Any]) -> None:
+        """Keep an existing device entry in step with the gateway."""
+        device = self._async_existing_device()
         if device is None:
             return
         info = self.device_info(sysinfo)
+        # A partial response must not replace known metadata with a fallback.
         changes = {
             field: info[field]
             for field in ("name", "sw_version", "hw_version", "serial_number")
-            if info.get(field) and info[field] != getattr(device, field)
+            if isinstance(info.get(field), str)
+            and info[field]
+            and (field != "name" or sysinfo.get("hostname"))
+            and info[field] != getattr(device, field)
         }
         if changes:
-            registry.async_update_device(device.id, **changes)
+            device_registry.async_get(self.hass).async_update_device(device.id, **changes)
+
+    @callback
+    def async_start_metadata_refresh(self) -> None:
+        """In services-only mode, refresh just an existing device every 10 min."""
+        if (
+            self._metadata_unsub is not None
+            or self.config_entry.pref_disable_polling
+            or self._async_existing_device() is None
+        ):
+            return
+        self._metadata_unsub = async_track_time_interval(
+            self.hass,
+            self._async_schedule_metadata_refresh,
+            _DEVICE_METADATA_INTERVAL,
+            name="HB-RF-ETH device metadata",
+            cancel_on_shutdown=True,
+        )
+
+    @callback
+    def _async_schedule_metadata_refresh(self, _now: datetime) -> None:
+        if (
+            self._metadata_unsub is None
+            or self.config_entry.pref_disable_polling
+            or self._async_existing_device() is None
+            or (self._metadata_task is not None and not self._metadata_task.done())
+        ):
+            return
+        self._metadata_task = self.config_entry.async_create_background_task(
+            self.hass, self._async_refresh_metadata(), "HB-RF-ETH device metadata"
+        )
+
+    async def _async_refresh_metadata(self) -> None:
+        """Read sysinfo only; don't run the full entity coordinator or write."""
+        try:
+            sysinfo = await self.client.async_sysinfo()
+        except HbRfEthAuthError:
+            self.config_entry.async_start_reauth(self.hass)
+            return
+        except HbRfEthApiError:
+            # Keep the last known metadata. The next interval retries.
+            _LOGGER.debug("Device metadata refresh unavailable")
+            return
+        if not self.config_entry.pref_disable_polling:
+            self._async_refresh_device_entry(sysinfo)
+
+    async def async_stop_metadata_refresh(self) -> None:
+        """Cancel the interval and in-flight work before closing the client."""
+        if self._metadata_unsub is not None:
+            self._metadata_unsub()
+            self._metadata_unsub = None
+        if self._metadata_task is not None:
+            self._metadata_task.cancel()
+            await asyncio.gather(self._metadata_task, return_exceptions=True)
+            self._metadata_task = None
 
 
 class HbRfEthEntity(CoordinatorEntity[HbRfEthCoordinator]):

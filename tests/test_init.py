@@ -9,7 +9,7 @@ import pytest
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import device_registry as dr
 
-from custom_components.hb_rf_eth.const import DOMAIN
+from custom_components.hb_rf_eth.const import CONF_SERVICES_ONLY, DOMAIN
 
 from .conftest import (
     BACKUP_RESPONSE,
@@ -17,9 +17,21 @@ from .conftest import (
     LOGIN_RESPONSE,
     SERIAL,
     SYSINFO_RESPONSE,
+    UPDATE_STATUS_RESPONSE,
 )
 
 pytestmark = pytest.mark.usefixtures("config_entry")
+
+
+def _mock_gateway_firmware(aioclient_mock, version: str) -> None:
+    """The gateway reports the given firmware version on the next poll."""
+    aioclient_mock.clear_requests()
+    aioclient_mock.post(f"http://{HOST}/login.json", json=LOGIN_RESPONSE)
+    aioclient_mock.get(
+        f"http://{HOST}/sysinfo.json",
+        json={"sysInfo": {**SYSINFO_RESPONSE["sysInfo"], "currentVersion": version}},
+    )
+    aioclient_mock.get(f"http://{HOST}/api/update/status", json=UPDATE_STATUS_RESPONSE)
 
 
 @pytest.fixture
@@ -62,6 +74,69 @@ async def test_device_carries_gateway_details(hass, config_entry):
     assert device.sw_version == "2.4.0"
     assert device.hw_version == "REV 1.10 (PUB)"
     assert device.serial_number == SERIAL
+
+
+async def _refresh(hass, config_entry) -> None:
+    await hass.data[DOMAIN][config_entry.entry_id]["coordinator"].async_refresh()
+    await hass.async_block_till_done()
+
+
+def _gateway_device(hass, config_entry):
+    devices = dr.async_entries_for_config_entry(dr.async_get(hass), config_entry.entry_id)
+    assert devices, "gateway device not found"
+    return devices[0]
+
+
+async def test_device_shows_new_firmware_version_without_reload(
+    hass, aioclient_mock, config_entry
+):
+    """A gateway firmware update reaches the device page on the next poll."""
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert _gateway_device(hass, config_entry).sw_version == "2.4.0"
+
+    _mock_gateway_firmware(aioclient_mock, "2.4.1")
+    await _refresh(hass, config_entry)
+
+    assert _gateway_device(hass, config_entry).sw_version == "2.4.1"
+
+
+async def test_services_only_keeps_existing_device_details_current(
+    hass, aioclient_mock, config_entry
+):
+    """Services-only registers no entities, so the poll must keep the device
+    entry current; the entities that normally carry the gateway details are
+    gone and the device would otherwise show the version of the switch-over
+    forever."""
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    hass.config_entries.async_update_entry(
+        config_entry, options={CONF_SERVICES_ONLY: True}
+    )
+    await hass.async_block_till_done()
+    from homeassistant.helpers import entity_registry as er
+
+    assert er.async_entries_for_config_entry(er.async_get(hass), config_entry.entry_id) == []
+    assert _gateway_device(hass, config_entry).sw_version == "2.4.0"
+
+    _mock_gateway_firmware(aioclient_mock, "2.4.1")
+    await _refresh(hass, config_entry)
+
+    assert _gateway_device(hass, config_entry).sw_version == "2.4.1"
+
+
+async def test_services_only_from_scratch_creates_no_device(hass, config_entry):
+    """The device entry is only refreshed, never created: an entry that ran
+    without entities from the start keeps showing nothing but its services."""
+    hass.config_entries.async_update_entry(
+        config_entry, options={CONF_SERVICES_ONLY: True}
+    )
+
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    assert dr.async_entries_for_config_entry(dr.async_get(hass), config_entry.entry_id) == []
 
 
 async def test_unload(hass, config_entry):

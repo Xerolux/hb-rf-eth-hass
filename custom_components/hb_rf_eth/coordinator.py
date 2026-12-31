@@ -7,8 +7,9 @@ from datetime import timedelta
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers import device_registry
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import (
     CoordinatorEntity,
@@ -73,7 +74,52 @@ class HbRfEthCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             update_status = await self.client.async_update_status()
         except HbRfEthApiError as err:
             _LOGGER.debug("update status unavailable: %s", err)
+        self._async_refresh_device_entry(sysinfo)
         return {"sysinfo": sysinfo, "update": update_status}
+
+    @property
+    def sysinfo(self) -> dict[str, Any]:
+        return (self.data or {}).get("sysinfo") or {}
+
+    def device_info(self, info: dict[str, Any] | None = None) -> DeviceInfo:
+        """The gateway's identity as it reports it in its sysinfo."""
+        info = self.sysinfo if info is None else info
+        reported = {
+            "name": info.get("hostname") or self.host,
+            "sw_version": info.get("currentVersion"),
+            "hw_version": info.get("boardRevision"),
+            "serial_number": info.get("serial"),
+        }
+        return DeviceInfo(
+            identifiers={(DOMAIN, self.original_host)},
+            manufacturer="Xerolux",
+            model="HB-RF-ETH-ng",
+            # Unset DeviceInfo fields leave the registry entry untouched.
+            **{key: value for key, value in reported.items() if value},
+        )
+
+    @callback
+    def _async_refresh_device_entry(self, sysinfo: dict[str, Any]) -> None:
+        """Keep an existing device entry in step with the gateway.
+
+        Entities apply the device info once, when they are added. After a
+        firmware update - and in services-only mode, which registers no
+        entities at all - nothing else would refresh the stored version.
+        """
+        registry = device_registry.async_get(self.hass)
+        device = registry.async_get_device(
+            identifiers={(DOMAIN, self.original_host)}
+        )
+        if device is None:
+            return
+        info = self.device_info(sysinfo)
+        changes = {
+            field: info[field]
+            for field in ("name", "sw_version", "hw_version", "serial_number")
+            if info.get(field) and info[field] != getattr(device, field)
+        }
+        if changes:
+            registry.async_update_device(device.id, **changes)
 
 
 class HbRfEthEntity(CoordinatorEntity[HbRfEthCoordinator]):
@@ -83,20 +129,7 @@ class HbRfEthEntity(CoordinatorEntity[HbRfEthCoordinator]):
         super().__init__(coordinator)
         # The first refresh ran before any platform is set up, so the
         # gateway's own details are already known here.
-        info = (coordinator.data or {}).get("sysinfo") or {}
-        reported = {
-            "name": info.get("hostname") or coordinator.host,
-            "sw_version": info.get("currentVersion"),
-            "hw_version": info.get("boardRevision"),
-            "serial_number": info.get("serial"),
-        }
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, coordinator.original_host)},
-            manufacturer="Xerolux",
-            model="HB-RF-ETH-ng",
-            # Unset DeviceInfo fields leave the registry entry untouched.
-            **{key: value for key, value in reported.items() if value},
-        )
+        self._attr_device_info = coordinator.device_info()
 
 
 def services_only(entry) -> bool:
